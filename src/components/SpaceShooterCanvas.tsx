@@ -1,3 +1,4 @@
+import { Lock } from 'lucide-react';
 import { useCallback, useEffect, useRef } from 'react';
 import { createCosmicBackground, renderFrame } from '../game/renderer';
 import {
@@ -22,8 +23,14 @@ interface SpaceShooterCanvasProps {
   currentScore: number;
   highScore: number;
   resetNonce: number;
+  isAuthenticated: boolean;
+  authReady: boolean;
+  signingIn: boolean;
+  authError: string | null;
+  onSignIn: () => void;
   onStatusChange: (status: GameStatus) => void;
   onSnapshot: (snapshot: HudSnapshot) => void;
+  onGameOver: (finalScore: number) => void;
 }
 
 function createAsteroid(): Asteroid {
@@ -122,17 +129,29 @@ export function SpaceShooterCanvas({
   currentScore,
   highScore,
   resetNonce,
+  isAuthenticated,
+  authReady,
+  signingIn,
+  authError,
+  onSignIn,
   onStatusChange,
   onSnapshot,
+  onGameOver,
 }: SpaceShooterCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const statusRef = useRef<GameStatus>(status);
   const autoFireRef = useRef<boolean>(autoFire);
   const highScoreRef = useRef<number>(highScore);
+  const isAuthenticatedRef = useRef<boolean>(isAuthenticated);
+  const authReadyRef = useRef<boolean>(authReady);
+  const onGameOverRef = useRef(onGameOver);
 
   statusRef.current = status;
   autoFireRef.current = autoFire;
   highScoreRef.current = highScore;
+  isAuthenticatedRef.current = isAuthenticated;
+  authReadyRef.current = authReady;
+  onGameOverRef.current = onGameOver;
 
   const keysRef = useRef<Set<string>>(new Set());
   const pointerRef = useRef<{ active: boolean; x: number; y: number }>({
@@ -194,6 +213,10 @@ export function SpaceShooterCanvas({
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+        return;
+      }
+
+      if (!authReadyRef.current || !isAuthenticatedRef.current) {
         return;
       }
 
@@ -302,7 +325,7 @@ export function SpaceShooterCanvas({
         }
       }
 
-      if (currentStatus !== 'PLAYING') {
+      if (currentStatus !== 'PLAYING' || !isAuthenticatedRef.current) {
         return;
       }
 
@@ -439,6 +462,7 @@ export function SpaceShooterCanvas({
             arcadeSound.playGameOver();
             onStatusChange('GAME_OVER');
             emitSnapshot('GAME_OVER');
+            onGameOverRef.current(sim.score);
             return;
           } else {
             arcadeSound.playPlayerHit();
@@ -514,6 +538,10 @@ export function SpaceShooterCanvas({
   };
 
   const handleStart = () => {
+    if (!authReady || !isAuthenticated) {
+      onSignIn();
+      return;
+    }
     resetSimulation();
     onStatusChange('PLAYING');
     emitSnapshot('PLAYING');
@@ -531,7 +559,62 @@ export function SpaceShooterCanvas({
         aria-label="Space Shooter Neon game arena"
       />
 
-      {status === 'TITLE_MENU' && (
+      {!authReady && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#080414]/80 px-6 text-center backdrop-blur-[2px]">
+          <p className="text-sm font-medium text-slate-200">
+            Đang kiểm tra phiên đăng nhập...
+          </p>
+        </div>
+      )}
+
+      {authReady && !isAuthenticated && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#080414]/82 px-6 text-center backdrop-blur-[3px]">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-purple-500/40 bg-purple-950/60 text-purple-300">
+            <Lock className="h-5 w-5" />
+          </div>
+          <h2 className="font-display mt-4 text-3xl font-bold tracking-tight text-white">
+            Đăng nhập Gmail để chơi
+          </h2>
+          <p className="mt-2.5 max-w-[290px] text-sm leading-relaxed text-slate-300">
+            Bạn cần đăng nhập bằng tài khoản Google / Gmail để điều khiển tàu chiến và lưu điểm cao cá nhân.
+          </p>
+
+          <button
+            type="button"
+            onClick={onSignIn}
+            disabled={signingIn}
+            className="mt-6 inline-flex min-h-[44px] items-center justify-center gap-2.5 rounded-lg bg-white px-6 py-2.5 text-sm font-semibold text-slate-900 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-400 whitespace-nowrap"
+          >
+            <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="#4285F4"
+                d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+              />
+              <path
+                fill="#34A853"
+                d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+              />
+              <path
+                fill="#FBBC05"
+                d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+              />
+              <path
+                fill="#EA4335"
+                d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+              />
+            </svg>
+            <span>{signingIn ? 'Đang đăng nhập...' : 'Đăng nhập với Gmail'}</span>
+          </button>
+
+          {authError && (
+            <p role="alert" className="mt-4 max-w-[300px] text-xs leading-relaxed text-rose-400">
+              {authError}
+            </p>
+          )}
+        </div>
+      )}
+
+      {authReady && isAuthenticated && status === 'TITLE_MENU' && (
         <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#080414]/65 px-6 text-center backdrop-blur-[2px]">
           <p className="text-xs font-medium tracking-wider text-purple-300 uppercase">
             Arcade Sector 01
@@ -557,7 +640,7 @@ export function SpaceShooterCanvas({
         </div>
       )}
 
-      {status === 'PAUSED' && (
+      {authReady && isAuthenticated && status === 'PAUSED' && (
         <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#080414]/75 px-6 text-center backdrop-blur-[2px]">
           <h2 className="font-display text-3xl font-bold text-white">Paused</h2>
           <p className="mt-2 text-sm text-slate-300">Press P or Esc to resume flight</p>
@@ -580,7 +663,7 @@ export function SpaceShooterCanvas({
         </div>
       )}
 
-      {status === 'GAME_OVER' && (
+      {authReady && isAuthenticated && status === 'GAME_OVER' && (
         <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/60 px-6 text-center backdrop-blur-[1px]">
           <h2 className="font-display text-4xl font-bold tracking-wide text-[#ff3232]">
             GAME OVER

@@ -1,0 +1,66 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "Player Profile",
+      "description": "Authenticated player profile storing personal Space Shooter Neon high score and session count.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the player."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Verified Google/Gmail email address of the player."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Display name shown in the pilot profile."
+        },
+        "highScore": {
+          "type": "integer",
+          "description": "Player's highest recorded arcade score."
+        },
+        "gamesPlayed": {
+          "type": "integer",
+          "description": "Total completed or launched runs by the player."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the player profile was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last profile or score update."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "highScore",
+        "gamesPlayed",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/players/{playerId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerProfile"
+      },
+      "description": "Private per-user game profile and personal best score, strictly isolated to the owning Google-authenticated user."
+    }
+  }
+}

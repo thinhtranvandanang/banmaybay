@@ -1,65 +1,94 @@
-import { Code2, Heart, Pause, Play, RotateCcw, Volume2, VolumeX, Zap } from 'lucide-react';
+import { Code2, Heart, LogOut, Pause, Play, RotateCcw, Volume2, VolumeX, Zap } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { PythonSourceModal } from './components/PythonSourceModal';
 import { SpaceShooterCanvas } from './components/SpaceShooterCanvas';
+import { useAuth } from './context/AuthContext';
 import { DOUBLE_SHOT_SCORE, GameStatus, HudSnapshot, MAX_LIVES } from './types/game';
 import { arcadeSound } from './utils/sound';
 
-const HIGH_SCORE_STORAGE_KEY = 'space_shooter_neon_high_score';
-
-function readStoredHighScore(): number {
-  try {
-    const raw = window.localStorage.getItem(HIGH_SCORE_STORAGE_KEY);
-    const parsed = raw ? Number.parseInt(raw, 10) : 0;
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-  } catch {
-    return 0;
-  }
-}
-
 export default function App() {
+  const {
+    user,
+    profile,
+    authReady,
+    signingIn,
+    authError,
+    signInWithGoogle,
+    signOutUser,
+    recordCompletedRun,
+  } = useAuth();
+
   const [status, setStatus] = useState<GameStatus>('TITLE_MENU');
   const [muted, setMuted] = useState(false);
   const [autoFire, setAutoFire] = useState(false);
   const [showPythonModal, setShowPythonModal] = useState(false);
   const [resetNonce, setResetNonce] = useState(0);
 
-  const [hud, setHud] = useState<HudSnapshot>(() => ({
+  const [hud, setHud] = useState<HudSnapshot>({
     status: 'TITLE_MENU',
     score: 0,
     lives: MAX_LIVES,
-    highScore: readStoredHighScore(),
+    highScore: 0,
     enemiesDestroyed: 0,
     doubleShotUnlocked: false,
-  }));
+  });
+
+  const isAuthenticated = Boolean(user && user.emailVerified);
+  const effectiveHighScore = Math.max(profile?.highScore ?? 0, hud.highScore);
 
   useEffect(() => {
     arcadeSound.setMuted(muted);
   }, [muted]);
 
+  // Reset game state whenever user signs out
+  useEffect(() => {
+    if (!user) {
+      setStatus('TITLE_MENU');
+      setResetNonce((n) => n + 1);
+      setHud({
+        status: 'TITLE_MENU',
+        score: 0,
+        lives: MAX_LIVES,
+        highScore: 0,
+        enemiesDestroyed: 0,
+        doubleShotUnlocked: false,
+      });
+    } else if (profile) {
+      setHud((prev) => ({
+        ...prev,
+        highScore: Math.max(prev.highScore, profile.highScore),
+      }));
+    }
+  }, [user, profile]);
+
   const handleSnapshot = useCallback((snapshot: HudSnapshot) => {
-    setHud((prev) => {
-      const nextHigh = Math.max(prev.highScore, snapshot.highScore);
-      if (nextHigh > prev.highScore) {
-        try {
-          window.localStorage.setItem(HIGH_SCORE_STORAGE_KEY, String(nextHigh));
-        } catch {
-          // Ignore storage quota errors
-        }
-      }
-      return {
-        ...snapshot,
-        highScore: nextHigh,
-      };
-    });
+    setHud((prev) => ({
+      ...snapshot,
+      highScore: Math.max(prev.highScore, snapshot.highScore),
+    }));
   }, []);
 
+  const handleGameOver = useCallback(
+    (finalScore: number) => {
+      void recordCompletedRun(finalScore);
+    },
+    [recordCompletedRun],
+  );
+
   const handleRestart = () => {
+    if (!isAuthenticated) {
+      void signInWithGoogle();
+      return;
+    }
     setResetNonce((n) => n + 1);
     setStatus('PLAYING');
   };
 
   const handleTogglePause = () => {
+    if (!isAuthenticated) {
+      void signInWithGoogle();
+      return;
+    }
     if (status === 'PLAYING') {
       setStatus('PAUSED');
     } else if (status === 'PAUSED') {
@@ -69,14 +98,17 @@ export default function App() {
     }
   };
 
-  const statusLabel =
-    status === 'PLAYING'
-      ? 'Active Flight'
-      : status === 'PAUSED'
-        ? 'Paused'
-        : status === 'GAME_OVER'
-          ? 'Game Over'
-          : 'Ready';
+  const statusLabel = !authReady
+    ? 'Checking Session'
+    : !isAuthenticated
+      ? 'Gmail Required'
+      : status === 'PLAYING'
+        ? 'Active Flight'
+        : status === 'PAUSED'
+          ? 'Paused'
+          : status === 'GAME_OVER'
+            ? 'Game Over'
+            : 'Ready';
 
   const weaponLabel = hud.doubleShotUnlocked ? 'Twin Laser' : 'Single Laser';
 
@@ -117,14 +149,25 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={handleRestart}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-purple-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-400 whitespace-nowrap shrink-0"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>{status === 'TITLE_MENU' ? 'Launch Game' : 'New Run'}</span>
-            </button>
+            {isAuthenticated ? (
+              <button
+                type="button"
+                onClick={handleRestart}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-purple-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-400 whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>{status === 'TITLE_MENU' ? 'Launch Game' : 'New Run'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void signInWithGoogle()}
+                disabled={!authReady || signingIn}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-purple-500 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-400 whitespace-nowrap shrink-0"
+              >
+                <span>{signingIn ? 'Đang đăng nhập...' : 'Đăng nhập Gmail'}</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -137,16 +180,60 @@ export default function App() {
               status={status}
               autoFire={autoFire}
               currentScore={hud.score}
-              highScore={hud.highScore}
+              highScore={effectiveHighScore}
               resetNonce={resetNonce}
+              isAuthenticated={isAuthenticated}
+              authReady={authReady}
+              signingIn={signingIn}
+              authError={authError}
+              onSignIn={() => void signInWithGoogle()}
               onStatusChange={setStatus}
               onSnapshot={handleSnapshot}
+              onGameOver={handleGameOver}
             />
           </section>
 
-          {/* Secondary Structural Panel: Telemetry, Flight Controls & Source */}
+          {/* Secondary Structural Panel: Pilot Account, Telemetry, Flight Controls & Source */}
           <aside className="rounded-xl border border-slate-800/90 bg-[#0d081d] p-6">
-            <div id="flight-status">
+            <div className="border-b border-slate-800/80 pb-5">
+              <div className="flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-xs text-slate-400">Tài khoản phi công (Gmail)</p>
+                  {isAuthenticated && user ? (
+                    <p className="mt-1 truncate text-sm font-semibold text-white">
+                      {profile?.displayName || user.displayName || 'Pilot'}{' '}
+                      <span className="font-normal text-slate-400">· {user.email}</span>
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-sm font-medium text-amber-300">
+                      Chưa đăng nhập · Cần Gmail để chơi
+                    </p>
+                  )}
+                </div>
+
+                {isAuthenticated ? (
+                  <button
+                    type="button"
+                    onClick={() => void signOutUser()}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-rose-500/60 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-400 whitespace-nowrap shrink-0"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>Đăng xuất</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void signInWithGoogle()}
+                    disabled={!authReady || signingIn}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-900 transition-colors hover:bg-slate-100 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-400 whitespace-nowrap shrink-0"
+                  >
+                    <span>{signingIn ? 'Đang kết nối...' : 'Đăng nhập Gmail'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div id="flight-status" className="pt-5">
               <div className="flex items-baseline justify-between gap-4">
                 <h1 className="font-display text-xl font-bold text-white">Flight Telemetry</h1>
                 <span className="text-xs font-medium text-purple-300">{statusLabel}</span>
@@ -165,7 +252,7 @@ export default function App() {
                 <div>
                   <dt className="text-xs text-slate-400">High Score</dt>
                   <dd className="font-mono-tabular mt-1 text-2xl font-bold text-purple-300">
-                    {hud.highScore}
+                    {effectiveHighScore}
                   </dd>
                 </div>
                 <div>
@@ -208,7 +295,8 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleTogglePause}
-                  className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-700 bg-slate-900/90 px-4 py-2 text-xs font-medium text-slate-100 transition-colors hover:border-purple-500/60 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-400 whitespace-nowrap shrink-0"
+                  disabled={!isAuthenticated}
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-700 bg-slate-900/90 px-4 py-2 text-xs font-medium text-slate-100 transition-colors hover:border-purple-500/60 hover:text-white disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-400 whitespace-nowrap shrink-0"
                 >
                   {status === 'PLAYING' ? (
                     <>
@@ -276,7 +364,9 @@ export default function App() {
 
             <div className="mt-6 border-t border-slate-800/80 pt-5 flex items-center justify-between gap-4">
               <div className="text-xs text-slate-400">
-                Desktop Python Pygame Edition
+                {isAuthenticated && profile
+                  ? `Đã chơi ${profile.gamesPlayed} trận · Desktop Python Pygame Edition`
+                  : 'Desktop Python Pygame Edition'}
               </div>
               <button
                 type="button"
